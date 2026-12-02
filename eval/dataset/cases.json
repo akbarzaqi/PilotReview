@@ -1,0 +1,374 @@
+[
+  {
+    "id": "pr-01-sql-injection",
+    "title": "Add user search endpoint by email prefix",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/repositories/users.ts",
+        "patch": "@@ -1,6 +1,11 @@\n import type { Pool } from \"pg\";\n \n export async function findUsersByEmail(pool: Pool, emailPrefix: string) {\n-  return [];\n+  const query = `SELECT id, email, role FROM users WHERE email LIKE '${emailPrefix}%' LIMIT 25`;\n+  const result = await pool.query(query);\n+  return result.rows;\n }\n",
+        "content": "import type { Pool } from \"pg\";\n\nexport async function findUsersByEmail(pool: Pool, emailPrefix: string) {\n  const query = `SELECT id, email, role FROM users WHERE email LIKE '${emailPrefix}%' LIMIT 25`;\n  const result = await pool.query(query);\n  return result.rows;\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/repositories/users.ts",
+        "lineRange": [4, 5],
+        "category": "security",
+        "keywords": ["sql", "injection", "parameterized", "interpolation", "placeholder"],
+        "description": "User-controlled emailPrefix is interpolated directly into a raw SQL query, enabling SQL injection."
+      }
+    ]
+  },
+  {
+    "id": "pr-02-weak-webhook-compare",
+    "title": "Verify Stripe webhook signature header",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/webhooks/verify.ts",
+        "patch": "@@ -1,5 +1,11 @@\n import { createHmac } from \"node:crypto\";\n \n export function verifySignature(payload: string, headerSig: string, secret: string): boolean {\n-  return false;\n+  const expected = createHmac(\"sha256\", secret).update(payload).digest(\"hex\");\n+  return expected === headerSig;\n }\n",
+        "content": "import { createHmac } from \"node:crypto\";\n\nexport function verifySignature(payload: string, headerSig: string, secret: string): boolean {\n  const expected = createHmac(\"sha256\", secret).update(payload).digest(\"hex\");\n  return expected === headerSig;\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/webhooks/verify.ts",
+        "lineRange": [5, 5],
+        "category": "security",
+        "keywords": ["timing", "timingSafeEqual", "constant-time", "signature", "compare"],
+        "description": "Comparing HMAC digests with === leaks timing information; use crypto.timingSafeEqual."
+      }
+    ]
+  },
+  {
+    "id": "pr-03-ssrf-avatar-fetch",
+    "title": "Fetch user avatar from submitted URL",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/services/avatar.ts",
+        "patch": "@@ -1,4 +1,10 @@\n export async function fetchUserAvatar(avatarUrl: string): Promise<ArrayBuffer> {\n-  throw new Error(\"Not implemented\");\n+  const response = await fetch(avatarUrl);\n+  if (!response.ok) {\n+    throw new Error(`Failed to fetch avatar: ${response.status}`);\n+  }\n+  return response.arrayBuffer();\n }\n",
+        "content": "export async function fetchUserAvatar(avatarUrl: string): Promise<ArrayBuffer> {\n  const response = await fetch(avatarUrl);\n  if (!response.ok) {\n    throw new Error(`Failed to fetch avatar: ${response.status}`);\n  }\n  return response.arrayBuffer();\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/services/avatar.ts",
+        "lineRange": [2, 2],
+        "category": "security",
+        "keywords": ["ssrf", "allowlist", "internal", "unvalidated", "url", "private"],
+        "description": "Unvalidated user-supplied URL passed to fetch() allows SSRF against internal network/metadata endpoints."
+      }
+    ]
+  },
+  {
+    "id": "pr-04-secret-in-logs",
+    "title": "Log incoming auth request headers for debugging",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/middleware/auth-logger.ts",
+        "patch": "@@ -1,5 +1,10 @@\n export function logAuthRequest(req: { path: string; headers: Record<string, string | undefined> }) {\n-  console.info(\"auth request\", req.path);\n+  console.info(\"auth request\", {\n+    path: req.path,\n+    authorization: req.headers.authorization,\n+    cookie: req.headers.cookie,\n+  });\n }\n",
+        "content": "export function logAuthRequest(req: { path: string; headers: Record<string, string | undefined> }) {\n  console.info(\"auth request\", {\n    path: req.path,\n    authorization: req.headers.authorization,\n    cookie: req.headers.cookie,\n  });\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/middleware/auth-logger.ts",
+        "lineRange": [2, 6],
+        "category": "security",
+        "keywords": ["secret", "token", "cookie", "authorization", "redact", "log", "sensitive"],
+        "description": "Logging raw Authorization and Cookie headers exposes bearer tokens and session cookies in logs."
+      }
+    ]
+  },
+  {
+    "id": "pr-05-null-dereference",
+    "title": "Calculate order discount from customer tier",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/billing/discount.ts",
+        "patch": "@@ -1,6 +1,10 @@\n export interface Customer {\n   id: string;\n   tier?: { name: string; discountPct: number } | null;\n }\n \n export function applyDiscount(amountCents: number, customer: Customer): number {\n-  return amountCents;\n+  const pct = customer.tier!.discountPct;\n+  return Math.round(amountCents * (1 - pct / 100));\n }\n",
+        "content": "export interface Customer {\n  id: string;\n  tier?: { name: string; discountPct: number } | null;\n}\n\nexport function applyDiscount(amountCents: number, customer: Customer): number {\n  const pct = customer.tier!.discountPct;\n  return Math.round(amountCents * (1 - pct / 100));\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/billing/discount.ts",
+        "lineRange": [7, 7],
+        "category": "bug",
+        "keywords": ["null", "undefined", "optional", "non-null", "crash", "dereference"],
+        "description": "Non-null assertion on optional/nullable customer.tier will throw a TypeError when tier is missing."
+      }
+    ]
+  },
+  {
+    "id": "pr-06-off-by-one-pagination",
+    "title": "Slice items for page-based pagination",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/utils/paginate.ts",
+        "patch": "@@ -1,4 +1,9 @@\n export function paginate<T>(items: T[], page: number, pageSize: number): T[] {\n-  return items.slice(0, pageSize);\n+  const start = page * pageSize;\n+  const end = start + pageSize;\n+  return items.slice(start, end);\n }\n",
+        "content": "export function paginate<T>(items: T[], page: number, pageSize: number): T[] {\n  const start = page * pageSize;\n  const end = start + pageSize;\n  return items.slice(start, end);\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/utils/paginate.ts",
+        "lineRange": [2, 4],
+        "category": "bug",
+        "keywords": ["off-by-one", "page", "1-indexed", "zero", "negative", "bounds"],
+        "description": "Assuming 1-based page numbers, start = page * pageSize skips the first page; should be (page - 1) * pageSize with bounds clamping."
+      }
+    ]
+  },
+  {
+    "id": "pr-07-unawaited-async-write",
+    "title": "Save audit event before returning HTTP response",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/handlers/audit.ts",
+        "patch": "@@ -1,8 +1,11 @@\n export interface AuditStore {\n   insert(event: { userId: string; action: string }): Promise<void>;\n }\n \n export async function recordAndRespond(store: AuditStore, userId: string, action: string) {\n-  return { ok: true };\n+  store.insert({ userId, action });\n+  return { ok: true };\n }\n",
+        "content": "export interface AuditStore {\n  insert(event: { userId: string; action: string }): Promise<void>;\n}\n\nexport async function recordAndRespond(store: AuditStore, userId: string, action: string) {\n  store.insert({ userId, action });\n  return { ok: true };\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/handlers/audit.ts",
+        "lineRange": [6, 6],
+        "category": "bug",
+        "keywords": ["await", "floating", "promise", "unhandled", "rejection", "async"],
+        "description": "store.insert() returns a Promise that is not awaited, causing unhandled rejections and lost audit writes."
+      }
+    ]
+  },
+  {
+    "id": "pr-08-mutating-input-array",
+    "title": "Return top N recent reviews sorted by timestamp",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/reviews/sort.ts",
+        "patch": "@@ -1,6 +1,10 @@\n export interface ReviewItem {\n   id: string;\n   createdAt: number;\n }\n \n export function getLatestReviews(items: ReviewItem[], limit: number): ReviewItem[] {\n-  return items.slice(0, limit);\n+  return items.sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);\n }\n",
+        "content": "export interface ReviewItem {\n  id: string;\n  createdAt: number;\n}\n\nexport function getLatestReviews(items: ReviewItem[], limit: number): ReviewItem[] {\n  return items.sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/reviews/sort.ts",
+        "lineRange": [7, 7],
+        "category": "bug",
+        "keywords": ["mutate", "in-place", "sort", "copy", "toSorted", "side effect"],
+        "description": "Array.prototype.sort mutates the caller's items array in place; copy first or use toSorted()."
+      }
+    ]
+  },
+  {
+    "id": "pr-09-n-plus-one-queries",
+    "title": "Attach author profile to each pull request comment",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/services/comment-hydrator.ts",
+        "patch": "@@ -1,8 +1,15 @@\n export interface CommentRow { id: string; authorId: string; body: string }\n export interface UserRepo { findById(id: string): Promise<{ id: string; login: string } | null> }\n \n export async function hydrateComments(comments: CommentRow[], userRepo: UserRepo) {\n-  return comments;\n+  const hydrated = [];\n+  for (const comment of comments) {\n+    const author = await userRepo.findById(comment.authorId);\n+    hydrated.push({ ...comment, author });\n+  }\n+  return hydrated;\n }\n",
+        "content": "export interface CommentRow { id: string; authorId: string; body: string }\nexport interface UserRepo { findById(id: string): Promise<{ id: string; login: string } | null> }\n\nexport async function hydrateComments(comments: CommentRow[], userRepo: UserRepo) {\n  const hydrated = [];\n  for (const comment of comments) {\n    const author = await userRepo.findById(comment.authorId);\n    hydrated.push({ ...comment, author });\n  }\n  return hydrated;\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/services/comment-hydrator.ts",
+        "lineRange": [6, 9],
+        "category": "performance",
+        "keywords": ["n+1", "batch", "loop", "sequential", "query", "inArray"],
+        "description": "Awaiting userRepo.findById inside a loop causes N+1 sequential database queries; batch fetch by unique authorIds."
+      }
+    ]
+  },
+  {
+    "id": "pr-10-quadratic-dedup",
+    "title": "Filter out comments already posted on PR",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/agent/dedup.ts",
+        "patch": "@@ -1,4 +1,9 @@\n export function filterNewFingerprints(incoming: string[], existing: string[]): string[] {\n-  return incoming;\n+  return incoming.filter((fp) => !existing.includes(fp));\n }\n",
+        "content": "export function filterNewFingerprints(incoming: string[], existing: string[]): string[] {\n  return incoming.filter((fp) => !existing.includes(fp));\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/agent/dedup.ts",
+        "lineRange": [2, 2],
+        "category": "performance",
+        "keywords": ["O(n", "quadratic", "Set", "includes", "lookup", "linear"],
+        "description": "Calling existing.includes() inside filter() is O(n*m); convert existing to a Set for O(1) lookups."
+      }
+    ]
+  },
+  {
+    "id": "pr-11-sync-fs-in-handler",
+    "title": "Serve static policy document from API route",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/routes/policy.ts",
+        "patch": "@@ -1,5 +1,9 @@\n+import { readFileSync } from \"node:fs\";\n+\n export async function handlePolicyRequest(): Promise<string> {\n-  return \"\";\n+  return readFileSync(\"./assets/privacy-policy.md\", \"utf8\");\n }\n",
+        "content": "import { readFileSync } from \"node:fs\";\n\nexport async function handlePolicyRequest(): Promise<string> {\n  return readFileSync(\"./assets/privacy-policy.md\", \"utf8\");\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/routes/policy.ts",
+        "lineRange": [4, 4],
+        "category": "performance",
+        "keywords": ["blocking", "event loop", "readFileSync", "async", "readFile", "cache"],
+        "description": "readFileSync blocks the Node.js event loop on every request; use async fs/promises readFile or cache at startup."
+      }
+    ]
+  },
+  {
+    "id": "pr-12-deep-nesting-guard",
+    "title": "Validate webhook delivery before enqueueing",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/webhooks/validator.ts",
+        "patch": "@@ -1,4 +1,22 @@\n export function canProcessDelivery(evt: { event?: string; action?: string; repo?: { archived?: boolean; active?: boolean }; pr?: { draft?: boolean } }): boolean {\n-  return false;\n+  if (evt) {\n+    if (evt.event === \"pull_request\") {\n+      if (evt.action === \"opened\" || evt.action === \"synchronize\") {\n+        if (evt.repo) {\n+          if (!evt.repo.archived && evt.repo.active) {\n+            if (evt.pr && !evt.pr.draft) {\n+              return true;\n+            }\n+          }\n+        }\n+      }\n+    }\n+  }\n+  return false;\n }\n",
+        "content": "export function canProcessDelivery(evt: { event?: string; action?: string; repo?: { archived?: boolean; active?: boolean }; pr?: { draft?: boolean } }): boolean {\n  if (evt) {\n    if (evt.event === \"pull_request\") {\n      if (evt.action === \"opened\" || evt.action === \"synchronize\") {\n        if (evt.repo) {\n          if (!evt.repo.archived && evt.repo.active) {\n            if (evt.pr && !evt.pr.draft) {\n              return true;\n            }\n          }\n        }\n      }\n    }\n  }\n  return false;\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/webhooks/validator.ts",
+        "lineRange": [2, 15],
+        "category": "readability",
+        "keywords": ["nesting", "early return", "guard", "flatten", "readable"],
+        "description": "Six levels of nested if statements can be flattened with early return guard clauses."
+      }
+    ]
+  },
+  {
+    "id": "pr-13-magic-numbers-retry",
+    "title": "Compute retry delay for failed webhook job",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/queue/backoff.ts",
+        "patch": "@@ -1,4 +1,8 @@\n export function computeBackoffMs(attempt: number): number {\n-  return 1000;\n+  const d = Math.min(86400000, 15000 * Math.pow(2, attempt));\n+  return d > 3600000 ? 3600000 : d;\n }\n",
+        "content": "export function computeBackoffMs(attempt: number): number {\n  const d = Math.min(86400000, 15000 * Math.pow(2, attempt));\n  return d > 3600000 ? 3600000 : d;\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/queue/backoff.ts",
+        "lineRange": [2, 3],
+        "category": "readability",
+        "keywords": ["magic", "constant", "redundant", "cap", "86400000", "3600000"],
+        "description": "Unexplained magic numbers (86400000, 15000, 3600000) and redundant cap make the backoff logic harder to understand."
+      }
+    ]
+  },
+  {
+    "id": "pr-14-swallowed-catch-error",
+    "title": "Parse repository settings JSON safely",
+    "type": "buggy",
+    "files": [
+      {
+        "filename": "src/settings/parser.ts",
+        "patch": "@@ -1,4 +1,11 @@\n export function parseCustomRules(raw: string): Record<string, unknown> {\n-  return {};\n+  try {\n+    return JSON.parse(raw) as Record<string, unknown>;\n+  } catch (e) {\n+    return {};\n+  }\n }\n",
+        "content": "export function parseCustomRules(raw: string): Record<string, unknown> {\n  try {\n    return JSON.parse(raw) as Record<string, unknown>;\n  } catch (e) {\n    return {};\n  }\n}\n"
+      }
+    ],
+    "expectedIssues": [
+      {
+        "filePath": "src/settings/parser.ts",
+        "lineRange": [4, 6],
+        "category": "readability",
+        "keywords": ["swallow", "silent", "catch", "error", "log", "validate"],
+        "description": "Empty/silent catch block swallows malformed JSON errors without logging or surfacing diagnostics."
+      }
+    ]
+  },
+  {
+    "id": "pr-15-clean-parameterized-query",
+    "title": "Fetch active repositories by owner with parameterized SQL",
+    "type": "clean",
+    "files": [
+      {
+        "filename": "src/repositories/active.ts",
+        "patch": "@@ -0,0 +1,12 @@\n+import type { Pool } from \"pg\";\n+\n+export interface ActiveRepo {\n+  id: string;\n+  full_name: string;\n+}\n+\n+export async function listActiveRepos(pool: Pool, ownerId: string): Promise<ActiveRepo[]> {\n+  const sql = \"SELECT id, full_name FROM repositories WHERE owner_user_id = $1 AND active = true ORDER BY full_name ASC\";\n+  const result = await pool.query<ActiveRepo>(sql, [ownerId]);\n+  return result.rows;\n+}\n",
+        "content": "import type { Pool } from \"pg\";\n\nexport interface ActiveRepo {\n  id: string;\n  full_name: string;\n}\n\nexport async function listActiveRepos(pool: Pool, ownerId: string): Promise<ActiveRepo[]> {\n  const sql = \"SELECT id, full_name FROM repositories WHERE owner_user_id = $1 AND active = true ORDER BY full_name ASC\";\n  const result = await pool.query<ActiveRepo>(sql, [ownerId]);\n  return result.rows;\n}\n"
+      }
+    ],
+    "expectedIssues": []
+  },
+  {
+    "id": "pr-16-clean-constant-time-hmac",
+    "title": "Implement constant-time GitHub HMAC verification",
+    "type": "clean",
+    "files": [
+      {
+        "filename": "src/security/hmac.ts",
+        "patch": "@@ -0,0 +1,15 @@\n+import { createHmac, timingSafeEqual } from \"node:crypto\";\n+\n+export function verifyWebhookHmac(rawBody: Buffer, signatureHeader: string | undefined, secret: string): boolean {\n+  if (!signatureHeader || !signatureHeader.startsWith(\"sha256=\")) {\n+    return false;\n+  }\n+  const received = Buffer.from(signatureHeader.slice(\"sha256=\".length), \"hex\");\n+  const expected = createHmac(\"sha256\", secret).update(rawBody).digest();\n+  if (received.length !== expected.length) {\n+    return false;\n+  }\n+  return timingSafeEqual(received, expected);\n+}\n",
+        "content": "import { createHmac, timingSafeEqual } from \"node:crypto\";\n\nexport function verifyWebhookHmac(rawBody: Buffer, signatureHeader: string | undefined, secret: string): boolean {\n  if (!signatureHeader || !signatureHeader.startsWith(\"sha256=\")) {\n    return false;\n  }\n  const received = Buffer.from(signatureHeader.slice(\"sha256=\".length), \"hex\");\n  const expected = createHmac(\"sha256\", secret).update(rawBody).digest();\n  if (received.length !== expected.length) {\n    return false;\n  }\n  return timingSafeEqual(received, expected);\n}\n"
+      }
+    ],
+    "expectedIssues": []
+  },
+  {
+    "id": "pr-17-clean-clamp-pagination",
+    "title": "Add safe 1-indexed pagination helper",
+    "type": "clean",
+    "files": [
+      {
+        "filename": "src/utils/pagination.ts",
+        "patch": "@@ -0,0 +1,10 @@\n+export function computeOffset(page: number, limit: number): number {\n+  const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1;\n+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(100, Math.floor(limit))) : 20;\n+  return (safePage - 1) * safeLimit;\n+}\n",
+        "content": "export function computeOffset(page: number, limit: number): number {\n  const safePage = Number.isFinite(page) ? Math.max(1, Math.floor(page)) : 1;\n  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(100, Math.floor(limit))) : 20;\n  return (safePage - 1) * safeLimit;\n}\n"
+      }
+    ],
+    "expectedIssues": []
+  },
+  {
+    "id": "pr-18-clean-set-dedup",
+    "title": "Deduplicate comment fingerprints using Set",
+    "type": "clean",
+    "files": [
+      {
+        "filename": "src/agent/dedup-clean.ts",
+        "patch": "@@ -0,0 +1,12 @@\n+export function removeDuplicateFingerprints<T extends { fingerprint: string }>(\n+  items: readonly T[],\n+  existing: ReadonlySet<string>,\n+): T[] {\n+  const seen = new Set<string>(existing);\n+  return items.filter((item) => {\n+    if (seen.has(item.fingerprint)) {\n+      return false;\n+    }\n+    seen.add(item.fingerprint);\n+    return true;\n+  });\n+}\n",
+        "content": "export function removeDuplicateFingerprints<T extends { fingerprint: string }>(\n  items: readonly T[],\n  existing: ReadonlySet<string>,\n): T[] {\n  const seen = new Set<string>(existing);\n  return items.filter((item) => {\n    if (seen.has(item.fingerprint)) {\n      return false;\n    }\n    seen.add(item.fingerprint);\n    return true;\n  });\n}\n"
+      }
+    ],
+    "expectedIssues": []
+  },
+  {
+    "id": "pr-19-clean-duration-format",
+    "title": "Format review duration for dashboard table",
+    "type": "clean",
+    "files": [
+      {
+        "filename": "src/ui/format-duration.ts",
+        "patch": "@@ -0,0 +1,13 @@\n+export function formatDurationMs(durationMs: number | null): string {\n+  if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) {\n+    return \"—\";\n+  }\n+  if (durationMs < 1000) {\n+    return `${Math.round(durationMs)}ms`;\n+  }\n+  const seconds = durationMs / 1000;\n+  if (seconds < 60) {\n+    return `${seconds.toFixed(1)}s`;\n+  }\n+  const mins = Math.floor(seconds / 60);\n+  const remSec = Math.round(seconds % 60);\n+  return `${mins}m ${remSec}s`;\n+}\n",
+        "content": "export function formatDurationMs(durationMs: number | null): string {\n  if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) {\n    return \"—\";\n  }\n  if (durationMs < 1000) {\n    return `${Math.round(durationMs)}ms`;\n  }\n  const seconds = durationMs / 1000;\n  if (seconds < 60) {\n    return `${seconds.toFixed(1)}s`;\n  }\n  const mins = Math.floor(seconds / 60);\n  const remSec = Math.round(seconds % 60);\n  return `${mins}m ${remSec}s`;\n}\n"
+      }
+    ],
+    "expectedIssues": []
+  },
+  {
+    "id": "pr-20-clean-utc-day-window",
+    "title": "Compute start of UTC day for daily repo quota",
+    "type": "clean",
+    "files": [
+      {
+        "filename": "src/quota/utc-window.ts",
+        "patch": "@@ -0,0 +1,12 @@\n+export function getUtcDayStart(now: Date = new Date()): Date {\n+  return new Date(\n+    Date.UTC(\n+      now.getUTCFullYear(),\n+      now.getUTCMonth(),\n+      now.getUTCDate(),\n+      0,\n+      0,\n+      0,\n+      0,\n+    ),\n+  );\n+}\n",
+        "content": "export function getUtcDayStart(now: Date = new Date()): Date {\n  return new Date(\n    Date.UTC(\n      now.getUTCFullYear(),\n      now.getUTCMonth(),\n      now.getUTCDate(),\n      0,\n      0,\n      0,\n      0,\n    ),\n  );\n}\n"
+      }
+    ],
+    "expectedIssues": []
+  }
+]

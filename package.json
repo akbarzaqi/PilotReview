@@ -1,0 +1,20 @@
+{
+  "name": "reviewpilot",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@11.20.0",
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "db:generate": "pnpm --filter @reviewpilot/db db:generate",
+    "db:migrate": "pnpm --filter @reviewpilot/db db:migrate",
+    "db:push": "pnpm --filter @reviewpilot/db db:push"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  }
+}
